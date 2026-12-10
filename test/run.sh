@@ -1053,10 +1053,32 @@ test_locations() {
   expect "... only its owner can open" 0 '^drwx------' ls -ld "$v"
   expect "... from a container of alpine" 0 '^docker run --rm -i --network none -v vol:/lend-ssh-volume alpine sh -s$' \
     tail -1 "$fd/log"
+  mkdir -p "$fd/volumes/home2/.ssh" "$fd/volumes/home3" "$fd/containers/box4/.ssh"
+  ssh-keygen -q -t ecdsa -N '' -C old -f "$fd/volumes/home2/.ssh/id_ecdsa"
+  expect "agent add a volume with no path takes its usual key" 0 \
+    '^added agent u: docker-volume://home2/.ssh/id_ecdsa.pub$' \
+    "$lend_ssh" agent add u 'docker-volume://home2/'
+  "$lend_ssh" grant -t 1h u dave@hosta >/dev/null
+  check "... and grant writes its certificate beside that key" test -f "$fd/volumes/home2/.ssh/id_ecdsa-cert.pub"
+  "$lend_ssh" agent rm u >/dev/null
+  check "... which agent rm removes" test ! -e "$fd/volumes/home2/.ssh/id_ecdsa-cert.pub"
+  expect "... or creates one in its .ssh, with no / after the volume" 0 \
+    '^created a key at docker-volume://home3/.ssh/id_ed25519, without a passphrase added agent w: docker-volume://home3/.ssh/id_ed25519.pub $' \
+    bash -c '"$1" agent add w docker-volume://home3 | tr "\n" " "' _ "$lend_ssh"
+  check "... there" test -f "$fd/volumes/home3/.ssh/id_ed25519.pub"
+  expect "agent add a container with no path creates its usual key" 0 \
+    '^created a key at docker://box4/~/.ssh/id_ed25519, without a passphrase$' \
+    "$lend_ssh" agent add b 'docker://box4'
+  check "... in its home directory" test -f "$fd/containers/box4/.ssh/id_ed25519.pub"
+  "$lend_ssh" agent rm w b >/dev/null
   expect "agent add creates a key over ssh" 0 '^created a key at ssh://dave@hostx:2200/~/.ssh/id_ed25519,' \
     "$lend_ssh" agent add s 'ssh://dave@hostx:2200/~/.ssh/id_ed25519.pub'
   check "... in the home directory there" test -f "$s/id_ed25519.pub"
   expect "... with ssh's port option" 0 '^ssh -p 2200 -- dave@hostx sh -s$' tail -1 "$work/ssh.log"
+  expect "agent add ssh:// with no path takes the usual key there" 0 \
+    '^added agent s2: ssh://dave@hostx:2200/~/.ssh/id_ed25519.pub$' "$lend_ssh" agent add s2 'ssh://dave@hostx:2200/'
+  expect "... at the user and port given" 0 '^ssh -p 2200 -- dave@hostx sh -s$' tail -1 "$work/ssh.log"
+  "$lend_ssh" agent rm s2 >/dev/null
   mkdir "$work/abs"
   expect "agent add an absolute path over ssh" 0 "^created a key at ssh://hostx$work/abs/id_ed25519," \
     "$lend_ssh" agent add a "ssh://hostx$work/abs/id_ed25519.pub"
@@ -1172,8 +1194,8 @@ test_locations() {
   echo nonsense >"$c/bad.pub"
   expect "agent add a file that isn't a key there" 1 "docker://box/~/.ssh/bad.pub isn't a public key" \
     "$lend_ssh" agent add x 'docker://box/~/.ssh/bad.pub'
-  expect "agent add a location without a path" 1 "'docker://box' isn't a location: ssh://" \
-    "$lend_ssh" agent add x 'docker://box'
+  expect "agent add a location with no path and no container" 1 "'' in docker:///~/.ssh/id_ed25519.pub can't be a container's name" \
+    "$lend_ssh" agent add x 'docker://'
   expect "... with a bad host" 1 "'-oProxy' in ssh://-oProxy/x.pub isn't \[USER@\]HOST\[:PORT\]" \
     "$lend_ssh" agent add x 'ssh://-oProxy/x.pub'
   expect "... a bad container" 1 "'a b' in docker://a b/x.pub can't be a container's name" \
@@ -1437,13 +1459,14 @@ test_completion() {
   mkdir -p "$work/fd/containers/box" "$work/fd/volumes/vol"
   cp "$root/test/fake-docker" "$work/bin/docker"
   export FAKE_DOCKER=$work/fd
-  completes 'docker://box/~/.ssh/id_ed25519.pub docker-volume://vol/.ssh/id_ed25519.pub' agent add claude d
-  completes 'docker-volume://vol/.ssh/id_ed25519.pub' agent add claude docker-
-  completes 'docker://box/~/.ssh/id_ed25519.pub' agent add claude docker://
-  completes 'ssh://box/~/.ssh/id_ed25519.pub ssh://build/~/.ssh/id_ed25519.pub' agent add claude ssh://b
-  completes 'ssh://ann@gw/~/.ssh/id_ed25519.pub' agent add claude ssh://ann@g
-  completes '//box/~/.ssh/id_ed25519.pub' agent add claude docker : //
-  completes '//box/~/.ssh/id_ed25519.pub' agent add claude docker :
+  completes 'docker://box/ docker://box/~/.ssh/id_ed25519.pub docker-volume://vol/ docker-volume://vol/.ssh/id_ed25519.pub' agent add claude d
+  completes 'docker-volume://vol/ docker-volume://vol/.ssh/id_ed25519.pub' agent add claude docker-
+  completes 'docker://box/ docker://box/~/.ssh/id_ed25519.pub' agent add claude docker://
+  completes 'docker-volume://vol/ docker-volume://vol/.ssh/id_ed25519.pub' agent add claude docker-volume://vol/
+  completes 'ssh://box/ ssh://box/~/.ssh/id_ed25519.pub ssh://build/ ssh://build/~/.ssh/id_ed25519.pub' agent add claude ssh://b
+  completes 'ssh://ann@gw/ ssh://ann@gw/~/.ssh/id_ed25519.pub' agent add claude ssh://ann@g
+  completes '//box/ //box/~/.ssh/id_ed25519.pub' agent add claude docker : //
+  completes '//box/ //box/~/.ssh/id_ed25519.pub' agent add claude docker :
   completes files agent add claude c
   completes 'gw' agent add claude g
   completes 'ann@gw' agent add claude ann@g
@@ -1501,7 +1524,7 @@ test_completion() {
     'lend-ssh grant --option=permit-agent-forwarding' 'lend-ssh grant --no-deadline' 'lend-ssh grant ag' \
     'lend-ssh grant ./agentkey.pub' 'lend-ssh grant claude' 'lend-ssh grant agentkey.pub ann@myhost' \
     'lend-ssh agent show agentkey.pub ag' 'lend-ssh agent rm codex' 'lend-ssh agent add x agentkey.pub' \
-    'lend-ssh agent add x docker://box/~/.ssh/id_ed25519.pub' 'lend-ssh agent add x ssh://box/~/.ssh/id_ed25519.pub' \
+    'lend-ssh agent add x docker://box/' 'lend-ssh agent add x ssh://box/' \
     'lend-ssh account reset' 'lend-ssh help account' 'lend-ssh help agent show' \
     'lend-ssh -t 4h grant codex' 'lend-ssh grant codex -t 4h ann@myhost')
   for how in 'bash eval' 'zsh eval' 'zsh files' 'bash files'; do

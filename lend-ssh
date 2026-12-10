@@ -127,21 +127,37 @@ agent's public key file, such as /path/to/agent/.ssh/id_ed25519.pub (a
 private key's path means the .pub beside it), the public key itself, or a key
 file that this machine reaches with ssh or docker:
 
-  ssh://[USER@]HOST[:PORT]/PATH
-  docker://CONTAINER/PATH         in a running container, as its user
-  docker-volume://VOLUME/PATH     in a volume, from a container of alpine
+  [USER@]HOST:[PATH]              over ssh, as for scp
+  ssh://[USER@]HOST[:PORT]/[PATH] over ssh
+  docker://CONTAINER/[PATH]       in a running container, as its user
+  docker-volume://VOLUME/[PATH]   in a volume, from a container of alpine
 
-PATH starts at /, or with ~/ at the home directory there, as in
-docker://box/~/.ssh/id_ed25519.pub; in a volume, it starts at the volume's
-top. Set LEND_SSH_VOLUME_IMAGE for another image than alpine.
+In HOST:PATH, PATH starts at the home directory there, or at / when it starts
+with /. In ssh:// and docker://, it starts at /, or with ~/ at the home
+directory there. In a volume, it starts at the volume's top, wherever
+containers mount it: .ssh/id_ed25519.pub for a volume that is the agent's
+home directory, id_ed25519.pub for one that is its ~/.ssh. Set
+LEND_SSH_VOLUME_IMAGE for another image than alpine.
 
-KEY can be [USER@]HOST:PATH, as for scp, over ssh: PATH starts at the home
-directory there, or at / when it starts with /. [USER@]HOST: alone means
-the agent's usual key there: ~/.ssh/id_ed25519.pub, else id_ecdsa.pub, else
-id_rsa.pub, else a new ~/.ssh/id_ed25519. So does [USER@]HOST alone, when
-HOST is in your ~/.ssh/config or known_hosts.
+With no PATH, KEY means the agent's usual key there: ~/.ssh/id_ed25519.pub,
+else id_ecdsa.pub, else id_rsa.pub, else a new ~/.ssh/id_ed25519, with the
+volume as the home directory. So does [USER@]HOST alone, when HOST is in your
+~/.ssh/config or known_hosts.
 
-When KEY is a path with no file there yet, agent add creates a key, without a
+For example:
+
+  lend-ssh agent add bot ~/bot/.ssh/id_ed25519.pub
+      the key in ~/bot/.ssh here, or a new one there
+  lend-ssh agent add bot bot@box:
+      the usual key of user bot on box, or a new one
+  lend-ssh agent add bot docker://box/~/.ssh/id_ed25519.pub
+      that key in container box, from the home directory of its user
+  lend-ssh agent add bot docker-volume://bot-home/
+      the usual key in volume bot-home, mounted as the agent's home
+  lend-ssh agent add bot docker-volume://bot-ssh/id_ed25519.pub
+      that key in volume bot-ssh, mounted as the agent's ~/.ssh
+
+When there's no key at KEY's path yet, agent add creates one, without a
 passphrase, as the agent uses it unattended. It does so only in an existing
 directory, or a new one inside an existing directory, and not beside other
 keys. For a location, it creates the key on this machine, writes it there, and
@@ -860,7 +876,7 @@ pubkey_text() {
 # revoke write the certificate to the location too, or print it.
 volume_image=${LEND_SSH_VOLUME_IMAGE:-alpine}
 volume_mount=/lend-ssh-volume
-location_forms='ssh://[USER@]HOST[:PORT]/PATH, docker://CONTAINER/PATH or docker-volume://VOLUME/PATH'
+location_forms='ssh://[USER@]HOST[:PORT]/[PATH], docker://CONTAINER/[PATH] or docker-volume://VOLUME/[PATH]'
 
 # True when $1 is a location.
 is_location() {
@@ -1943,7 +1959,8 @@ option_flags() {
 # For agent add's KEY, when $cur starts a location, or has no /, doesn't start
 # with ., ~ or $, and is the start of no file here: offers ssh:// with the hosts from ssh_hosts (and
 # $cur's USER@, if it has one), docker:// with the running containers and
-# docker-volume:// with the volumes, each with the usual key's path, and,
+# docker-volume:// with the volumes, each with no PATH and with the usual
+# key's path, and,
 # when $cur has no colon, [USER@]HOST from ssh_hosts. Fails otherwise.
 offer_locations() {
   local scheme list w user='' path
@@ -1970,7 +1987,7 @@ offer_locations() {
         ;;
     esac
     while IFS= read -r w; do
-      [[ -z $w ]] || words+=("$scheme://$user$w/$path")
+      [[ -z $w ]] || words+=("$scheme://$user$w/" "$scheme://$user$w/$path")
     done <<<"$list"
   done
   offer ${words[@]+"${words[@]}"}
@@ -2473,11 +2490,21 @@ add_at_location() {
   echo "created a key at ${to%.pub}, without a passphrase"
 }
 
-# The keys agent add looks for at [USER@]HOST alone, in order: the ones ssh
+# The keys agent add looks for at [USER@]HOST alone, or a location with no
+# PATH, in order: the ones ssh
 # tries by default, less DSA and security keys. It creates the first when
 # there's none.
 # shellcheck disable=SC2088  # paths at the location
 default_keys=('~/.ssh/id_ed25519.pub' '~/.ssh/id_ecdsa.pub' '~/.ssh/id_rsa.pub')
+
+# For agent add NAME TMP LOCATION, with LOCATION a location with no PATH and
+# no / after its place: add_at_location for the default keys there. In a
+# volume they start at its top, as the volume of an agent's home directory.
+add_at_usual() {
+  local -a keys=("${default_keys[@]}")
+  [[ $3 != docker-volume://* ]] || keys=("${keys[@]#\~/}")
+  add_at_location "$1" "$2" "$3/${keys[0]}" "${keys[@]:1}"
+}
 
 # True when $1 is [USER@]HOST:[PATH], as scp takes it: a colon before any /.
 is_host_path() {
@@ -2491,7 +2518,7 @@ add_at_host() {
   local host=${3%%:*} path=''
   [[ $3 != *:* ]] || path=${3#*:}
   case $path in
-    '') add_at_location "$1" "$2" "ssh://$host/${default_keys[0]}" "${default_keys[@]:1}" ;;
+    '') add_at_usual "$1" "$2" "ssh://$host" ;;
     *[!0-9]*)
       case $path in
         /*) ;;
@@ -2517,7 +2544,10 @@ cmd_agent_add() {
   # shellcheck disable=SC2064  # expand $tmp now
   trap "rm -rf '$tmp'" EXIT
   priv=${key%.pub}
-  if is_location "$key"; then
+  if is_location "$key" && [[ $key =~ ^([a-z-]+://[^/]*)/?$ ]]; then
+    add_at_usual "$name" "$tmp" "${BASH_REMATCH[1]}"
+    pub=''
+  elif is_location "$key"; then
     add_at_location "$name" "$tmp" "$key"
     pub=''
   elif is_pubkey_text "$key" && [[ ! -e $key && ! -e $key.pub ]]; then
