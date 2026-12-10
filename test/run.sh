@@ -1058,19 +1058,27 @@ test_locations() {
   expect "agent add a volume with no path takes its usual key" 0 \
     '^added agent u: docker-volume://home2/.ssh/id_ecdsa.pub$' \
     "$lend_ssh" agent add u 'docker-volume://home2/'
+  "$lend_ssh" grant -t 1h u dave@hosta >/dev/null
+  check "... and grant writes its certificate beside that key" test -f "$fd/volumes/home2/.ssh/id_ecdsa-cert.pub"
+  "$lend_ssh" agent rm u >/dev/null
+  check "... which agent rm removes" test ! -e "$fd/volumes/home2/.ssh/id_ecdsa-cert.pub"
   expect "... or creates one in its .ssh, with no / after the volume" 0 \
     '^created a key at docker-volume://home3/.ssh/id_ed25519, without a passphrase added agent w: docker-volume://home3/.ssh/id_ed25519.pub $' \
     bash -c '"$1" agent add w docker-volume://home3 | tr "\n" " "' _ "$lend_ssh"
   check "... there" test -f "$fd/volumes/home3/.ssh/id_ed25519.pub"
   expect "agent add a container with no path creates its usual key" 0 \
     '^created a key at docker://box4/~/.ssh/id_ed25519, without a passphrase$' \
-    "$lend_ssh" agent add b 'docker://box4/'
+    "$lend_ssh" agent add b 'docker://box4'
   check "... in its home directory" test -f "$fd/containers/box4/.ssh/id_ed25519.pub"
-  "$lend_ssh" agent rm u w b >/dev/null
+  "$lend_ssh" agent rm w b >/dev/null
   expect "agent add creates a key over ssh" 0 '^created a key at ssh://dave@hostx:2200/~/.ssh/id_ed25519,' \
     "$lend_ssh" agent add s 'ssh://dave@hostx:2200/~/.ssh/id_ed25519.pub'
   check "... in the home directory there" test -f "$s/id_ed25519.pub"
   expect "... with ssh's port option" 0 '^ssh -p 2200 -- dave@hostx sh -s$' tail -1 "$work/ssh.log"
+  expect "agent add ssh:// with no path takes the usual key there" 0 \
+    '^added agent s2: ssh://dave@hostx:2200/~/.ssh/id_ed25519.pub$' "$lend_ssh" agent add s2 'ssh://dave@hostx:2200/'
+  expect "... at the user and port given" 0 '^ssh -p 2200 -- dave@hostx sh -s$' tail -1 "$work/ssh.log"
+  "$lend_ssh" agent rm s2 >/dev/null
   mkdir "$work/abs"
   expect "agent add an absolute path over ssh" 0 "^created a key at ssh://hostx$work/abs/id_ed25519," \
     "$lend_ssh" agent add a "ssh://hostx$work/abs/id_ed25519.pub"
