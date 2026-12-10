@@ -162,7 +162,9 @@ alone means the same when no file of that name is here and ssh knows the
 host: it's a `Host` in `~/.ssh/config`, or `ssh-keygen -F` finds the host
 name and port that `ssh -G` gives for it (`[NAME]:PORT` for a port other than
 22) in the `UserKnownHostsFile` or `GlobalKnownHostsFile` files that `ssh -G`
-names, hashed or not. A PATH is letters,
+names, hashed or not. A location with no PATH, with or without the `/` before
+it, stands for the same default keys there; in a volume, they are
+`.ssh/id_ed25519.pub` and the rest, from its top. A PATH is letters,
 digits and `._@+-/`. `LEND_SSH_VOLUME_IMAGE` sets another image than
 `alpine`, which needs `sh`, `ls`, `awk`, `chown` and `mv`. lend-ssh checks
 that the volume exists before it runs the container, since `docker run`
@@ -263,7 +265,8 @@ those the agent's certificate is for: each as a `Host` alias in
 it, else as `USER@HOST`. Where an agent's name goes, a key file completes once the
 word looks like a path: it has a `/`, or starts with `.` or `~`. `agent
 add`'s KEY completes as a file too, except for the start of a location
-(`ssh://` and the rest, with the hosts, running containers or volumes), or,
+(`ssh://` and the rest, with the hosts, running containers or volumes, each
+with no PATH and with the path of the usual key), or,
 when no file here starts with the word, as `[USER@]HOST` from the same hosts
 as `account add`. In zsh,
 commands and options are listed with what they do.

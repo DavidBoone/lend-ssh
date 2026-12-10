@@ -296,7 +296,9 @@ lend-ssh agent add claude docker-volume://myvolume/.ssh/id_ed25519.pub
   directory.
 
 A PATH starting with `~/` is in the home directory there, and any other from
-`/`; in a volume, PATH starts at the volume's top. As for a path here,
+`/`. In a volume, PATH starts at the volume's top, wherever containers mount
+it: `.ssh/id_ed25519.pub` for a volume that is the agent's home directory,
+`id_ed25519.pub` for one that is its `~/.ssh`. As for a path here,
 `agent add` creates a key at the location if there's none: it creates it on
 this machine, sends both halves there over `ssh` or `docker`, and deletes
 them here.
@@ -317,6 +319,14 @@ alone does the same: lend-ssh takes it as a host when it isn't a file here,
 and the host is a `Host` in your `~/.ssh/config` or is in your `known_hosts`,
 at the host name and port your ssh config gives it. ssh then logs in as it
 would for `ssh agentbox`.
+
+A location with no PATH takes the agent's usual key the same way, with a
+volume as the home directory:
+
+```sh
+lend-ssh agent add claude docker://mycontainer/   # ~/.ssh/id_ed25519.pub there
+lend-ssh agent add claude docker-volume://myhome/ # .ssh/id_ed25519.pub in it
+```
 
 The agent uses its key unattended, so `agent add` warns when an existing key
 has a passphrase, which only an ssh-agent can then supply. It checks with
@@ -386,7 +396,7 @@ A home that's a Docker volume, `vol:<name>`, is the volume
 `clod-home-<name>`:
 
 ```sh
-lend-ssh agent add claude docker-volume://clod-home-default/.ssh/id_ed25519.pub
+lend-ssh agent add claude docker-volume://clod-home-default/
 ```
 
 ## Troubleshooting
